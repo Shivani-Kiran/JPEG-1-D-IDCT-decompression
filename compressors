@@ -1,0 +1,66 @@
+// accurate compressors
+module compressor_4to2 (
+    input  logic x1,
+    input  logic x2,
+    input  logic x3,
+    input  logic x4,
+    input  logic cin,
+    output logic sum,
+    output logic carry,
+    output logic cout
+);
+
+    logic s;
+    logic t12_xor;
+    logic tS4_xor;
+
+    assign t12_xor = x1 ^ x2;
+    assign s       = t12_xor ^ x3;
+    assign cout    = (t12_xor & x3) | (~t12_xor & x1);
+    assign tS4_xor = s ^ x4;
+    assign sum     = tS4_xor ^ cin;
+    assign carry   = (tS4_xor & cin) | (~tS4_xor & x4);
+
+endmodule
+
+
+//approximate compressors
+module approx_compressor_4_2 (
+    input  wire X1,
+    input  wire X2,
+    input  wire X3,
+    input  wire X4,
+    output wire SUM,
+    output wire CARRY
+);
+
+    wire w_xor12;       // XOR(X1, X2)
+    wire w_xnor12;      // XNOR(X1, X2)
+    wire w_nand12;      // NAND(X1, X2)
+    wire w_xor34;       // XOR(X3, X4)
+    wire w_nand34;      // NAND(X3, X4)
+    wire w_nand_xors;   // NAND(XOR12, XOR34)
+    wire w_carry_nand;  // 3-input NAND(nand12, nand34, nand_xors)
+
+    // --- SUM path ---
+    assign w_xor12  = X1 ^ X2;
+    assign w_xnor12 = ~(X1 ^ X2);
+
+    assign w_xor34  = X3 ^ X4;
+
+    // MUX: select = XOR(X3,X4)
+    // sel=1 : SUM = XNOR(X1,X2)
+    // sel=0 : SUM = XOR(X1,X2)  [buffered]
+    assign SUM = w_xor34 ? w_xnor12 : w_xor12;
+
+    // --- CARRY path ---
+    assign w_nand12     = ~(X1 & X2);
+    assign w_nand34     = ~(X3 & X4);
+    assign w_nand_xors  = ~(w_xor12 & w_xor34);
+
+    // 3-input NAND
+    assign w_carry_nand = ~(w_nand12 & w_nand34 & w_nand_xors);
+
+    assign CARRY = w_carry_nand;
+
+endmodule
