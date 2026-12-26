@@ -1,0 +1,189 @@
+`timescale 1ns / 1ps
+
+// =================================================================
+// 1. Approximate 4:2 Compressor
+// =================================================================
+module approx_compressor_4_2 (
+    input  wire X1, input  wire X2, input  wire X3, input  wire X4,
+    output wire SUM, output wire CARRY
+);
+    wire w_xor12 = X1 ^ X2;
+    wire w_xor34 = X3 ^ X4;
+    assign SUM = w_xor34 ? ~(w_xor12) : w_xor12;
+    wire w_nand12    = ~(X1 & X2);
+    wire w_nand34    = ~(X3 & X4);
+    wire w_nand_xors = ~(w_xor12 & w_xor34);
+    assign CARRY = ~(w_nand12 & w_nand34 & w_nand_xors);
+endmodule
+
+// =================================================================
+// 2. Accurate 4:2 Compressor
+// =================================================================
+module compressor_4to2 (
+    input  logic x1, input  logic x2, input  logic x3, input  logic x4, input  logic cin,
+    output logic sum, output logic carry, output logic cout
+);
+    logic s, t12_xor, tS4_xor;
+    assign t12_xor = x1 ^ x2;
+    assign s       = t12_xor ^ x3;
+    assign cout    = (t12_xor & x3) | (~t12_xor & x1);
+    assign tS4_xor = s ^ x4;
+    assign sum     = tS4_xor ^ cin;
+    assign carry   = (tS4_xor & cin) | (~tS4_xor & x4);
+endmodule
+
+// =================================================================
+// 3. Accurate Full Adder
+// =================================================================
+module full_adder (
+    input  logic a, input  logic b, input  logic cin,
+    output logic sum, output logic cout
+);
+    assign sum  = a ^ b ^ cin;
+    assign cout = (a & b) | (cin & (a ^ b));
+endmodule
+
+// =================================================================
+// 4. H-Mult 8-bit Approximate Multiplier
+// =================================================================
+module h_mult_8bit (
+    input  logic signed [7:0] X, 
+    input  logic signed [7:0] Y, 
+    output logic signed [15:0] P 
+);
+
+    // -------------------------------------------------------------
+    // Stage 0: Partial Product Matrix Generation
+    // -------------------------------------------------------------
+    logic [15:0] PP [7:0]; 
+    always_comb begin
+        for (int r = 0; r < 8; r++) PP[r] = 16'b0;
+
+        // Base BW generation
+        for (int r = 0; r < 7; r++) begin
+            for (int c = 0; c < 7; c++) PP[r][c] = X[r] & Y[c];
+            PP[r][7] = ~(X[r] & Y[7]); 
+        end
+        for (int c = 0; c < 7; c++) PP[7][c] = ~(X[7] & Y[c]); 
+        PP[7][7] = X[7] & Y[7];
+
+        // Shift arrays purely mathematically to avoid index errors
+        for (int r = 0; r < 8; r++) PP[r] = PP[r] << r;
+    end
+
+    // Dense column-wise dot extraction (strictly resolving to safe lengths)
+    logic d0[0:0]; logic d1[0:1]; logic d2[0:2]; logic d3[0:3]; logic d4[0:4];
+    logic d5[0:5]; logic d6[0:6]; logic d7[0:7]; logic d8[0:7]; logic d9[0:5];
+    logic d10[0:4]; logic d11[0:3]; logic d12[0:2]; logic d13[0:1]; logic d14[0:0]; logic d15[0:0];
+
+    always_comb begin
+        d0[0] = PP[0][0];
+        d1[0] = PP[0][1]; d1[1] = PP[1][1];
+        d2[0] = PP[0][2]; d2[1] = PP[1][2]; d2[2] = PP[2][2];
+        d3[0] = PP[0][3]; d3[1] = PP[1][3]; d3[2] = PP[2][3]; d3[3] = PP[3][3];
+        d4[0] = PP[0][4]; d4[1] = PP[1][4]; d4[2] = PP[2][4]; d4[3] = PP[3][4]; d4[4] = PP[4][4];
+        d5[0] = PP[0][5]; d5[1] = PP[1][5]; d5[2] = PP[2][5]; d5[3] = PP[3][5]; d5[4] = PP[4][5]; d5[5] = PP[5][5];
+        d6[0] = PP[0][6]; d6[1] = PP[1][6]; d6[2] = PP[2][6]; d6[3] = PP[3][6]; d6[4] = PP[4][6]; d6[5] = PP[5][6]; d6[6] = PP[6][6];
+        d7[0] = PP[0][7]; d7[1] = PP[1][7]; d7[2] = PP[2][7]; d7[3] = PP[3][7]; d7[4] = PP[4][7]; d7[5] = PP[5][7]; d7[6] = PP[6][7]; d7[7] = PP[7][7];
+        d8[0] = PP[1][8]; d8[1] = PP[2][8]; d8[2] = PP[3][8]; d8[3] = PP[4][8]; d8[4] = PP[5][8]; d8[5] = PP[6][8]; d8[6] = PP[7][8]; d8[7] = 1'b1; // Constant 1
+        d9[0] = PP[2][9]; d9[1] = PP[3][9]; d9[2] = PP[4][9]; d9[3] = PP[5][9]; d9[4] = PP[6][9]; d9[5] = PP[7][9];
+        d10[0]= PP[3][10];d10[1]= PP[4][10];d10[2]= PP[5][10];d10[3]= PP[6][10];d10[4]= PP[7][10];
+        d11[0]= PP[4][11];d11[1]= PP[5][11];d11[2]= PP[6][11];d11[3]= PP[7][11];
+        d12[0]= PP[5][12];d12[1]= PP[6][12];d12[2]= PP[7][12];
+        d13[0]= PP[6][13];d13[1]= PP[7][13];
+        d14[0]= PP[7][14];
+        d15[0]= 1'b1; // Constant 1
+    end
+
+    // -------------------------------------------------------------
+    // Structural Reduction Tree (12 Approx, 6 Exact, 6 FAs)
+    // -------------------------------------------------------------
+    // Intermediate Wires
+    logic s_c2, c_c2;
+    logic s_c3, c_c3;
+    logic s_ac4, c_ac4, s_fa4, c_fa4;
+    logic s_ac5_1, c_ac5_1, s_ac5_2, c_ac5_2;
+    logic s_ac6_1, c_ac6_1, s_ac6_2, c_ac6_2, s_fa6, c_fa6;
+    logic s_ac7_1, c_ac7_1, s_ac7_2, c_ac7_2, s_ac7_3, c_ac7_3;
+    logic s_ac8_1, c_ac8_1, s_ac8_2, c_ac8_2, s_ac8_3, c_ac8_3;
+    logic s_ex9_1, c_ex9_1, cout_ex9_1, s_ex9_2, c_ex9_2, cout_ex9_2, s_fa9, c_fa9;
+    logic s_ex10_1, c_ex10_1, cout_ex10_1, s_ex10_2, c_ex10_2, cout_ex10_2;
+    logic s_ex11_1, c_ex11_1, cout_ex11_1, s_fa11, c_fa11;
+    logic s_ex12_1, c_ex12_1, cout_ex12_1;
+    logic s_fa13, c_fa13;
+
+    // Col 2: 1 FA
+    full_adder fa2 (.a(d2[0]), .b(d2[1]), .cin(d2[2]), .sum(s_c2), .cout(c_c2));
+
+    // Col 3: 1 Approx
+    approx_compressor_4_2 ac3 (.X1(d3[0]), .X2(d3[1]), .X3(d3[2]), .X4(d3[3]), .SUM(s_c3), .CARRY(c_c3));
+
+    // Col 4: 1 Approx, 1 FA
+    approx_compressor_4_2 ac4 (.X1(d4[0]), .X2(d4[1]), .X3(d4[2]), .X4(d4[3]), .SUM(s_ac4), .CARRY(c_ac4));
+    full_adder fa4 (.a(d4[4]), .b(c_c2), .cin(s_ac4), .sum(s_fa4), .cout(c_fa4));
+
+    // Col 5: 2 Approx
+    approx_compressor_4_2 ac5_1 (.X1(d5[0]), .X2(d5[1]), .X3(d5[2]), .X4(d5[3]), .SUM(s_ac5_1), .CARRY(c_ac5_1));
+    approx_compressor_4_2 ac5_2 (.X1(d5[4]), .X2(d5[5]), .X3(c_c3), .X4(c_fa4), .SUM(s_ac5_2), .CARRY(c_ac5_2));
+
+    // Col 6: 2 Approx, 1 FA
+    approx_compressor_4_2 ac6_1 (.X1(d6[0]), .X2(d6[1]), .X3(d6[2]), .X4(d6[3]), .SUM(s_ac6_1), .CARRY(c_ac6_1));
+    approx_compressor_4_2 ac6_2 (.X1(d6[4]), .X2(d6[5]), .X3(d6[6]), .X4(c_ac4), .SUM(s_ac6_2), .CARRY(c_ac6_2));
+    full_adder fa6 (.a(s_ac6_1), .b(s_ac6_2), .cin(c_ac5_2), .sum(s_fa6), .cout(c_fa6));
+
+    // Col 7: 3 Approx
+    approx_compressor_4_2 ac7_1 (.X1(d7[0]), .X2(d7[1]), .X3(d7[2]), .X4(d7[3]), .SUM(s_ac7_1), .CARRY(c_ac7_1));
+    approx_compressor_4_2 ac7_2 (.X1(d7[4]), .X2(d7[5]), .X3(d7[6]), .X4(d7[7]), .SUM(s_ac7_2), .CARRY(c_ac7_2));
+    approx_compressor_4_2 ac7_3 (.X1(c_ac5_1), .X2(c_ac6_1), .X3(c_ac6_2), .X4(c_fa6), .SUM(s_ac7_3), .CARRY(c_ac7_3));
+
+    // Col 8: 3 Approx (This reaches EXACTLY 12 Approx limit)
+    approx_compressor_4_2 ac8_1 (.X1(d8[0]), .X2(d8[1]), .X3(d8[2]), .X4(d8[3]), .SUM(s_ac8_1), .CARRY(c_ac8_1));
+    approx_compressor_4_2 ac8_2 (.X1(d8[4]), .X2(d8[5]), .X3(d8[6]), .X4(d8[7]), .SUM(s_ac8_2), .CARRY(c_ac8_2));
+    approx_compressor_4_2 ac8_3 (.X1(c_ac7_1), .X2(c_ac7_2), .X3(c_ac7_3), .X4(s_ac7_1), .SUM(s_ac8_3), .CARRY(c_ac8_3));
+
+    // Col 9: 2 Exact, 1 FA
+    compressor_4to2 ex9_1 (.x1(d9[0]), .x2(d9[1]), .x3(d9[2]), .x4(d9[3]), .cin(1'b0), .sum(s_ex9_1), .carry(c_ex9_1), .cout(cout_ex9_1));
+    compressor_4to2 ex9_2 (.x1(d9[4]), .x2(d9[5]), .x3(c_ac8_1), .x4(c_ac8_2), .cin(1'b0), .sum(s_ex9_2), .carry(c_ex9_2), .cout(cout_ex9_2));
+    full_adder fa9 (.a(c_ac8_3), .b(s_ex9_1), .cin(s_ex9_2), .sum(s_fa9), .cout(c_fa9));
+
+    // Col 10: 2 Exact
+    compressor_4to2 ex10_1 (.x1(d10[0]), .x2(d10[1]), .x3(d10[2]), .x4(d10[3]), .cin(cout_ex9_1), .sum(s_ex10_1), .carry(c_ex10_1), .cout(cout_ex10_1));
+    compressor_4to2 ex10_2 (.x1(d10[4]), .x2(c_ex9_1), .x3(c_ex9_2), .x4(c_fa9), .cin(cout_ex9_2), .sum(s_ex10_2), .carry(c_ex10_2), .cout(cout_ex10_2));
+
+    // Col 11: 1 Exact, 1 FA
+    compressor_4to2 ex11_1 (.x1(d11[0]), .x2(d11[1]), .x3(d11[2]), .x4(d11[3]), .cin(cout_ex10_1), .sum(s_ex11_1), .carry(c_ex11_1), .cout(cout_ex11_1));
+    full_adder fa11 (.a(c_ex10_1), .b(c_ex10_2), .cin(s_ex11_1), .sum(s_fa11), .cout(c_fa11));
+
+    // Col 12: 1 Exact (This reaches EXACTLY 6 Exact limit)
+    compressor_4to2 ex12_1 (.x1(d12[0]), .x2(d12[1]), .x3(d12[2]), .x4(c_ex11_1), .cin(cout_ex11_1), .sum(s_ex12_1), .carry(c_ex12_1), .cout(cout_ex12_1));
+
+    // Col 13: 1 FA (This reaches EXACTLY 6 FA limit)
+    full_adder fa13 (.a(d13[0]), .b(d13[1]), .cin(c_ex12_1), .sum(s_fa13), .cout(c_fa13));
+
+    // -------------------------------------------------------------
+    // Final Stage: 16-bit CPA Addition
+    // -------------------------------------------------------------
+    logic [15:0] Final_S;
+    logic [15:0] Final_C;
+
+    // Direct mapping to isolated Carry-Propagate Arrays matching respective index weights
+    assign Final_S[0]  = d0[0];     assign Final_C[0]  = 1'b0;
+    assign Final_S[1]  = d1[0];     assign Final_C[1]  = d1[1];
+    assign Final_S[2]  = s_c2;      assign Final_C[2]  = 1'b0;
+    assign Final_S[3]  = s_c3;      assign Final_C[3]  = c_fa4; // From Col 4 FA offset 
+    assign Final_S[4]  = s_fa4;     assign Final_C[4]  = 1'b0;
+    assign Final_S[5]  = s_ac5_1;   assign Final_C[5]  = s_ac5_2;
+    assign Final_S[6]  = s_fa6;     assign Final_C[6]  = 1'b0;
+    assign Final_S[7]  = s_ac7_2;   assign Final_C[7]  = s_ac7_3;
+    assign Final_S[8]  = s_ac8_2;   assign Final_C[8]  = s_ac8_3;
+    assign Final_S[9]  = s_fa9;     assign Final_C[9]  = 1'b0;
+    assign Final_S[10] = s_ex10_1;  assign Final_C[10] = s_ex10_2;
+    assign Final_S[11] = s_fa11;    assign Final_C[11] = cout_ex10_2;
+    assign Final_S[12] = s_ex12_1;  assign Final_C[12] = c_fa11;
+    assign Final_S[13] = s_fa13;    assign Final_C[13] = cout_ex12_1;
+    assign Final_S[14] = d14[0];    assign Final_C[14] = c_fa13;
+    assign Final_S[15] = d15[0];    assign Final_C[15] = 1'b0;
+
+    assign P = Final_S + Final_C;
+
+endmodule
