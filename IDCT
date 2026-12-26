@@ -1,0 +1,98 @@
+`timescale 1ns / 1ps
+
+module idct_accelerator_top (
+    input  logic        clk,
+    input  logic        rst_n,
+    input  logic        start,
+    input  logic signed [7:0] idct_in0, idct_in1, idct_in2, idct_in3,
+    input  logic signed [7:0] idct_in4, idct_in5, idct_in6, idct_in7,
+    output logic signed [31:0] idct_out [0:7],
+    output logic        done,
+    output logic        zero_vector_detected
+);
+
+    // -------------------------------------------------------------
+    // 1. Zero-Detection Logic (Your Low-Power Feature)
+    // -------------------------------------------------------------
+    assign zero_vector_detected = (idct_in0 == 0) && (idct_in1 == 0) && 
+                                  (idct_in2 == 0) && (idct_in3 == 0) && 
+                                  (idct_in4 == 0) && (idct_in5 == 0) && 
+                                  (idct_in6 == 0) && (idct_in7 == 0);
+
+    // Controller states & counter
+    logic [2:0] pixel_cnt;
+    logic running;
+    logic signed [7:0] rom_wgt [0:7];
+    logic signed [31:0] hmac_result;
+    
+    // Gated control signals
+    logic hmac_clear;
+    assign hmac_clear = 1'b1; // Every output pixel is an independent dot-product row
+
+    // -------------------------------------------------------------
+    // 2. IDCT Fixed-Point Coefficient ROM Lookup Table (Scaled Matrix)
+    // -------------------------------------------------------------
+    always_comb begin
+        case (pixel_cnt)
+            3'd0: begin rom_wgt[0] = 8'd45; rom_wgt[1] = 8'd62; rom_wgt[2] = 8'd45; rom_wgt[3] = 8'd35; rom_wgt[4] = 8'd45; rom_wgt[5] = 8'd24; rom_wgt[6] = 8'd45; rom_wgt[7] = 8'd12; end
+            3'd1: begin rom_wgt[0] = 8'd45; rom_wgt[1] = 8'd51; rom_wgt[2] = 8'd18; rom_wgt[3] = -8'd12; rom_wgt[4] = -8'd45; rom_wgt[5] = -8'd62; rom_wgt[6] = -8'd45; rom_wgt[7] = -8'd35; end
+            3'd2: begin rom_wgt[0] = 8'd45; rom_wgt[1] = 8'd35; rom_wgt[2] = -8'd18; rom_wgt[3] = -8'd62; rom_wgt[4] = -8'd45; rom_wgt[5] = 8'd12; rom_wgt[6] = 8'd45; rom_wgt[7] = 8'd51; end
+            3'd3: begin rom_wgt[0] = 8'd45; rom_wgt[1] = 8'd12; rom_wgt[2] = -8'd45; rom_wgt[3] = -8'd51; rom_wgt[4] = 8'd45; rom_wgt[5] = 8'd35; rom_wgt[6] = -8'd45; rom_wgt[7] = -8'd62; end
+            3'd4: begin rom_wgt[0] = 8'd45; rom_wgt[1] = -8'd12; rom_wgt[2] = -8'd45; rom_wgt[3] = 8'd51; rom_wgt[4] = 8'd45; rom_wgt[5] = -8'd35; rom_wgt[6] = -8'd45; rom_wgt[7] = 8'd62; end
+            3'd5: begin rom_wgt[0] = 8'd45; rom_wgt[1] = -8'd35; rom_wgt[2] = -8'd18; rom_wgt[3] = 8'd62; rom_wgt[4] = -8'd45; rom_wgt[5] = -8'd12; rom_wgt[6] = 8'd45; rom_wgt[7] = -8'd51; end
+            3'd6: begin rom_wgt[0] = 8'd45; rom_wgt[1] = -8'd51; rom_wgt[2] = 8'd18; rom_wgt[3] = 8'd12; rom_wgt[4] = -8'd45; rom_wgt[5] = 8'd62; rom_wgt[6] = -8'd45; rom_wgt[7] = 8'd35; end
+            3'd7: begin rom_wgt[0] = 8'd45; rom_wgt[1] = -8'd62; rom_wgt[2] = 8'd45; rom_wgt[3] = -8'd35; rom_wgt[4] = 8'd45; rom_wgt[5] = -8'd24; rom_wgt[6] = 8'd45; rom_wgt[7] = -8'd12; end
+        endcase
+    end
+
+    // -------------------------------------------------------------
+    // 3. State Machine & Register Assignment
+    // -------------------------------------------------------------
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            pixel_cnt <= 3'b0;
+            running   <= 1'b0;
+            done      <= 1'b0;
+            for(int i=0; i<8; i++) idct_out[i] <= 32'b0;
+        end else if (start) begin
+            if (zero_vector_detected) begin
+                // Instant Bypass: Set outputs to zero immediately and do not activate math engine
+                for(int i=0; i<8; i++) idct_out[i] <= 32'b0;
+                done    <= 1'b1;
+                running <= 1'b0;
+            end else begin
+                running   <= 1'b1;
+                pixel_cnt <= 3'b0;
+                done      <= 1'b0;
+            end
+        end else if (running) begin
+            // Store the computed H-MAC output into the designated pixel index
+            idct_out[pixel_cnt] <= hmac_result;
+            
+            if (pixel_cnt == 3'd7) begin
+                running <= 1'b0;
+                done    <= 1'b1;
+            end else begin
+                pixel_cnt <= pixel_cnt + 1;
+            end
+        end else begin
+            done <= 1'b0;
+        end
+    end
+
+    // -------------------------------------------------------------
+    // 4. Structural H-MAC Engine Instantiation
+    // -------------------------------------------------------------
+    // Clock-gated execution: Engine turns off completely if an all-zero vector is present
+    h_mac_top internal_hmac (
+        .clk(clk && !zero_vector_detected), 
+        .rst_n(rst_n),
+        .clear_acc(hmac_clear),
+        .act0(idct_in0), .act1(idct_in1), .act2(idct_in2), .act3(idct_in3),
+        .act4(idct_in4), .act5(idct_in5), .act6(idct_in6), .act7(idct_in7),
+        .wgt0(rom_wgt[0]), .wgt1(rom_wgt[1]), .wgt2(rom_wgt[2]), .wgt3(rom_wgt[3]),
+        .wgt4(rom_wgt[4]), .wgt5(rom_wgt[5]), .wgt6(rom_wgt[6]), .wgt7(rom_wgt[7]),
+        .mac_out(hmac_result)
+    );
+
+endmodule
