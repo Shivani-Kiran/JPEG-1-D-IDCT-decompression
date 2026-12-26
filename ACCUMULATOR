@@ -1,0 +1,35 @@
+`timescale 1ns / 1ps
+
+module mac_accumulator (
+    input  logic clk,
+    input  logic rst_n, // Active-low asynchronous reset
+    input  logic clear_acc,// Control signal to start a new accumulation
+    input  logic signed [18:0] reduction_out, // 19-bit sum from the H-Reduction tree
+    output logic signed [31:0] mac_out        // 32-bit accumulated running total
+);
+
+    // -------------------------------------------------------------
+    // 32-bit Sign Extension Wire
+    // -------------------------------------------------------------
+    assign ext_reduction_out = {{13{reduction_out[18]}}, reduction_out};
+
+    // -------------------------------------------------------------
+    // Accumulator Sequential Logic
+    // -------------------------------------------------------------
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            // Global reset: Clear the entire register to 0
+            mac_out <= 32'b0;
+            
+        end else if (clear_acc) begin
+            // This marks the first cycle of a new dot-product calculation.
+            mac_out <= ext_reduction_out;
+            
+        end else begin
+            // Accumulate condition: Add the new incoming value to the existing total.
+            mac_out <= mac_out + ext_reduction_out;
+            
+        end
+    end
+
+endmodule
