@@ -1,0 +1,72 @@
+`timescale 1ns / 1ps
+
+// =================================================================
+// 3. 16-bit H-Reduction Unit (8 Operands to 19-bit Result)
+// =================================================================
+module h_reduction_16bit (
+    input  logic signed [15:0] A, B, C, D, E, F, G, H,
+    output logic signed [18:0] P
+);
+
+    // -------------------------------------------------------------
+    // Stage 1 & 2: EXACTLY 11 Approximate Compressors
+    // Applied strictly to the 5 lowest-order bits across 8 operands
+    // -------------------------------------------------------------
+    logic s0_1, c1_1; approx_compressor_4_2 ac0_1 (.X1(A[0]), .X2(B[0]), .X3(C[0]), .X4(D[0]), .SUM(s0_1), .CARRY(c1_1));
+    logic s0_2, c1_2; approx_compressor_4_2 ac0_2 (.X1(E[0]), .X2(F[0]), .X3(G[0]), .X4(H[0]), .SUM(s0_2), .CARRY(c1_2));
+    
+    logic s1_1, c2_1; approx_compressor_4_2 ac1_1 (.X1(A[1]), .X2(B[1]), .X3(C[1]), .X4(D[1]), .SUM(s1_1), .CARRY(c2_1));
+    logic s1_2, c2_2; approx_compressor_4_2 ac1_2 (.X1(E[1]), .X2(F[1]), .X3(G[1]), .X4(H[1]), .SUM(s1_2), .CARRY(c2_2));
+    
+    logic s2_1, c3_1; approx_compressor_4_2 ac2_1 (.X1(A[2]), .X2(B[2]), .X3(C[2]), .X4(D[2]), .SUM(s2_1), .CARRY(c3_1));
+    logic s2_2, c3_2; approx_compressor_4_2 ac2_2 (.X1(E[2]), .X2(F[2]), .X3(G[2]), .X4(H[2]), .SUM(s2_2), .CARRY(c3_2));
+    
+    logic s3_1, c4_1; approx_compressor_4_2 ac3_1 (.X1(A[3]), .X2(B[3]), .X3(C[3]), .X4(D[3]), .SUM(s3_1), .CARRY(c4_1));
+    logic s3_2, c4_2; approx_compressor_4_2 ac3_2 (.X1(E[3]), .X2(F[3]), .X3(G[3]), .X4(H[3]), .SUM(s3_2), .CARRY(c4_2));
+    
+    logic s4_1, c5_1; approx_compressor_4_2 ac4_1 (.X1(A[4]), .X2(B[4]), .X3(C[4]), .X4(D[4]), .SUM(s4_1), .CARRY(c5_1));
+    logic s4_2, c5_2; approx_compressor_4_2 ac4_2 (.X1(E[4]), .X2(F[4]), .X3(G[4]), .X4(H[4]), .SUM(s4_2), .CARRY(c5_2));
+    
+    logic s5_1, c6_1; approx_compressor_4_2 ac5_1 (.X1(A[5]), .X2(B[5]), .X3(C[5]), .X4(D[5]), .SUM(s5_1), .CARRY(c6_1));
+
+    // -------------------------------------------------------------
+    // Sign Extension and Masking 
+    // Extend to 19 bits to prevent overflow during 8-operand addition
+    // -------------------------------------------------------------
+    logic [18:0] ext_A, ext_B, ext_C, ext_D, ext_E, ext_F, ext_G, ext_H;
+    assign ext_A = { {3{A[15]}}, A };
+    assign ext_B = { {3{B[15]}}, B };
+    assign ext_C = { {3{C[15]}}, C };
+    assign ext_D = { {3{D[15]}}, D };
+    assign ext_E = { {3{E[15]}}, E };
+    assign ext_F = { {3{F[15]}}, F };
+    assign ext_G = { {3{G[15]}}, G };
+    assign ext_H = { {3{H[15]}}, H };
+
+    // Mask out the bits that were consumed by the approx compressors
+    logic [18:0] mask_A, mask_B, mask_C, mask_D, mask_E, mask_F, mask_G, mask_H;
+    assign mask_A = {ext_A[18:6], 6'b0};
+    assign mask_B = {ext_B[18:6], 6'b0};
+    assign mask_C = {ext_C[18:6], 6'b0};
+    assign mask_D = {ext_D[18:6], 6'b0};
+    assign mask_E = {ext_E[18:5], 5'b0};
+    assign mask_F = {ext_F[18:5], 5'b0};
+    assign mask_G = {ext_G[18:5], 5'b0};
+    assign mask_H = {ext_H[18:5], 5'b0};
+
+    // -------------------------------------------------------------
+    // Vector Alignment for Approximate Outputs
+    // -------------------------------------------------------------
+    logic [18:0] v_s1, v_s2, v_c1, v_c2;
+    assign v_s1 = {13'b0, s5_1, s4_1, s3_1, s2_1, s1_1, s0_1};
+    assign v_s2 = {14'b0, s4_2, s3_2, s2_2, s1_2, s0_2};
+    assign v_c1 = {12'b0, c6_1, c5_1, c4_1, c3_1, c2_1, c1_1, 1'b0};
+    assign v_c2 = {13'b0, c5_2, c4_2, c3_2, c2_2, c1_2, 1'b0};
+
+    // -------------------------------------------------------------
+    // Final Addition 
+    // -------------------------------------------------------------
+    assign P = mask_A + mask_B + mask_C + mask_D + mask_E + mask_F + mask_G + mask_H + 
+               v_s1 + v_s2 + v_c1 + v_c2;
+
+endmodule
