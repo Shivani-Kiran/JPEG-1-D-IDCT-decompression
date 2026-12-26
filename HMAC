@@ -1,0 +1,63 @@
+`timescale 1ns / 1ps
+
+// =================================================================
+// H-MAC Top-Level Unit
+// Integrates 8 Approximate Multipliers, 1 Reduction Tree, and 1 Accumulator 
+// =================================================================
+module h_mac_top (
+    input  logic clk,
+    input  logic rst_n,
+    input  logic clear_acc,
+    
+    // 8 parallel Activation inputs (8-bit signed)
+    input  logic signed [7:0] act0, act1, act2, act3, act4, act5, act6, act7,
+    // 8 parallel Weight inputs (8-bit signed)
+    input  logic signed [7:0] wgt0, wgt1, wgt2, wgt3, wgt4, wgt5, wgt6, wgt7,
+    
+    // 32-bit Accumulated MAC output
+    output logic signed [31:0] mac_out
+);
+
+    // -------------------------------------------------------------
+    // Internal Wiring
+    // -------------------------------------------------------------
+    // Wires to connect the 8 Multipliers to the Reduction Unit
+    logic signed [15:0] mult_out_0, mult_out_1, mult_out_2, mult_out_3;
+    logic signed [15:0] mult_out_4, mult_out_5, mult_out_6, mult_out_7;
+    
+    // Wire to connect the Reduction Unit to the Accumulator
+    logic signed [18:0] reduc_out;
+
+    // -------------------------------------------------------------
+    // 1. Instantiate 8 Parallel H-Mults
+    // -------------------------------------------------------------
+    h_mult_8bit m0 (.X(act0), .Y(wgt0), .P(mult_out_0));
+    h_mult_8bit m1 (.X(act1), .Y(wgt1), .P(mult_out_1));
+    h_mult_8bit m2 (.X(act2), .Y(wgt2), .P(mult_out_2));
+    h_mult_8bit m3 (.X(act3), .Y(wgt3), .P(mult_out_3));
+    h_mult_8bit m4 (.X(act4), .Y(wgt4), .P(mult_out_4));
+    h_mult_8bit m5 (.X(act5), .Y(wgt5), .P(mult_out_5));
+    h_mult_8bit m6 (.X(act6), .Y(wgt6), .P(mult_out_6));
+    h_mult_8bit m7 (.X(act7), .Y(wgt7), .P(mult_out_7));
+
+    // -------------------------------------------------------------
+    // 2. Instantiate the 16-bit H-Reduction Tree
+    // -------------------------------------------------------------
+    h_reduction_16bit reduc_tree (
+        .A(mult_out_0), .B(mult_out_1), .C(mult_out_2), .D(mult_out_3),
+        .E(mult_out_4), .F(mult_out_5), .G(mult_out_6), .H(mult_out_7),
+        .P(reduc_out)
+    );
+
+    // -------------------------------------------------------------
+    // 3. Instantiate the 32-bit Accumulator
+    // -------------------------------------------------------------
+    mac_accumulator accum (
+        .clk(clk),
+        .rst_n(rst_n),
+        .clear_acc(clear_acc),
+        .reduction_out(reduc_out),
+        .mac_out(mac_out)
+    );
+
+endmodule
